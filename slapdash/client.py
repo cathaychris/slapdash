@@ -12,6 +12,11 @@ def name_to_endpoint(name: str) -> str:
     return re.sub(r"\]", "", re.sub(r"\.|\[", "/", name))
 
 
+# Seconds to wait for a server response. A request can involve hardware I/O on the server
+# (several instrument queries), so this is not a network round-trip time.
+DEFAULT_TIMEOUT = 10.0
+
+
 class RemoteError(Exception):
     '''An error reported by a slapdash server.'''
 
@@ -41,7 +46,7 @@ class RequestClient(ComClient):
     _url: str
     _timeout: int
 
-    def __init__(self, hostname: str = "localhost", port: int = 8000, timeout: int = 1):
+    def __init__(self, hostname: str = "localhost", port: int = 8000, timeout: float = DEFAULT_TIMEOUT):
         if not (hostname.startswith("http://") or hostname.startswith("https://")):
             hostname = "http://" + hostname
         o = urllib.parse.urlparse(hostname)
@@ -108,14 +113,19 @@ class ParamArray(list):
 
 
 class Param:
-    def __init__(self, call_name: str, readonly: bool = False, **kwargs):
+    def __init__(self, call_name: str, readonly: bool = False, type=None, **kwargs):
         self._name = call_name
         self._readonly = readonly
+        self._type = type  # the model type from the server's props, if known
 
     def __get__(self, obj, owner):
-        interface = make_class(obj._client, name=self._name, parent=self._name + ".")
-
-        return interface
+        if isinstance(self._type, dict):
+            # a nested object: its props are already known, so no request is needed here
+            return make_class(obj._client, name=self._name, props=self._type, parent=self._name + ".")
+        if isinstance(self._type, str) and self._type != "array":
+            # a plain value or enum: one request (arrays keep the ParamArray path below)
+            return obj._client.get_param(self._name)
+        return make_class(obj._client, name=self._name, parent=self._name + ".")
 
     def __set__(self, obj, value):
         if not self._readonly:
@@ -171,8 +181,8 @@ def make_class(client: ComClient, name: str, props=None, parent="", **kwargs):
     for prop_name, prop in props.items():
         if prop["type"] == "method":
             method_name = prop["name"]
-            prop["name"] = parent + prop["name"]
-            setattr(customClientClass, method_name, make_function(client, **prop))
+            # don't modify `props`: it can be shared (e.g. the nested props of the root model)
+            setattr(customClientClass, method_name, make_function(client, **{**prop, "name": parent + method_name}))
 
         else:
             setattr(
@@ -194,7 +204,7 @@ class Client:
         cls,
         hostname: str = "localhost",
         port: int = 8000,
-        timeout=1,
+        timeout=DEFAULT_TIMEOUT,
         client_type: ComClient = None,
         *args,
         **kwargs,
@@ -230,7 +240,7 @@ class SimpleRequestClient:
     _url: str
     _timeout: int
 
-    def __init__(self, hostname: str = "localhost", port: int = 8000, timeout: int = 1):
+    def __init__(self, hostname: str = "localhost", port: int = 8000, timeout: float = DEFAULT_TIMEOUT):
         if not (hostname.startswith("http://") or hostname.startswith("https://")):
             hostname = "http://" + hostname
         o = urllib.parse.urlparse(hostname)
@@ -238,6 +248,7 @@ class SimpleRequestClient:
             port = o.port
         self._url = f"{o.scheme}://{o.hostname}:{port}/"
         self._timeout = timeout
+        self._session = requests.Session()
 
     def get(self, obj):
         url = self._url
@@ -248,11 +259,11 @@ class SimpleRequestClient:
 
     def set(self, name: str, value: Any) -> None:
         params = {"value": value}
-        resp = requests.post(self._url + name_to_endpoint(name), timeout=self._timeout, params=params)
+        resp = self._session.post(self._url + name_to_endpoint(name), timeout=self._timeout, params=params)
         raise_for_response(resp)
 
-    def __call__(self, method_name: str, timeout=1.0, **kwargs):
-        req = requests.get(method_name, timeout=timeout, params=kwargs)
+    def __call__(self, method_name: str, timeout=DEFAULT_TIMEOUT, **kwargs):
+        req = self._session.get(method_name, timeout=timeout, params=kwargs)
         try:
             return req.json()
         except requests.exceptions.JSONDecodeError:
@@ -261,7 +272,7 @@ class SimpleRequestClient:
 
 class SimpleClient:
     def __new__(
-        cls, hostname: str = "localhost", port: int = 8000, timeout: float = 1.0
+        cls, hostname: str = "localhost", port: int = 8000, timeout: float = DEFAULT_TIMEOUT
     ):
         client = SimpleRequestClient(hostname=hostname, port=port, timeout=timeout)
 

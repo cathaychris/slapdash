@@ -1,4 +1,4 @@
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __major__, __minor__, __patch__ = (int(v) for v in __version__.split("."))
 
 # This uses Semantic Versioning 2.0.0
