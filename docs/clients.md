@@ -49,6 +49,8 @@ slapdash implements clients for the two type of supported servers, `rpc` and `re
     client = Client(hostname, port=8001, client_type='request')
     ```
 
+`timeout` (seconds, default 10 since 1.1.1; 1 before) is how long a client waits for each response. A request can include hardware I/O on the server, so allow for the slowest property or method of the interface.
+
 And they both provide the same access to the dashboard. The exposed objects in the interface can be nicely accessed as attributes of the client -- and tab completion works too!
 
 ## Attributes, properties, objects
@@ -102,3 +104,9 @@ Easy peasy
 The package ships with a default frontend GUI accessible through a web browser, written in JavaScript/React. The GUI is designed to accept and render the dashboard data model, and values are synced among the server (and all clients) through a persistent WebSocket connection. Documentation for a dashboard is auto-generated, and endpoints can be viewed and tested at `http://<server>:<port>/docs`.
 
 A custom GUI folder can be supplied (see arguments of `run`) that will be served to the user. For simple stylistic adjustments, a `custom.css` stylesheet file can be supplied to modify the default GUI styling (see the `custom_css` example). Alternatively, simple extensions or modifications to the frontend can be performed by supplying your own `custom.js` script within the frontend folder, which will be loaded along with the application.
+
+## Performance notes (1.1.1)
+
+- Reading a value is one request; reaching a nested object (`client.sub`) needs none, since its structure is part of the props fetched at connection time.
+- On the server, sub-objects are wrapped in a model once, when the dashboard starts. Getting or setting `sub.value` evaluates only that property. Before 1.1.1, each such request rebuilt the model of `sub`, evaluating every property of `sub` two to three times. With an instrument driver, where each property is a hardware query, that made a single set take dozens of queries.
+- Setting a plain value no longer reads it first; it is read once afterwards for the change notification.

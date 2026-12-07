@@ -11,6 +11,22 @@ from .metadata import sanitize_metadata_entry
 _UNSET = object()
 
 
+def _existing_model(value, parent, name):
+    '''Return the model already built for `value` as child `name` of `parent`, or None.
+
+    Building a `Model` evaluates every attribute of the wrapped object (which, for an instrument
+    driver, means one hardware query per property). Sub-models are built once with their parent;
+    reusing them keeps an access like `model["sub.prop"]` from re-reading all of `sub`.'''
+    try:
+        existing = vars(value).get('__data_model__')
+    except TypeError:  # no __dict__ (base types, slotted objects)
+        return None
+    if (isinstance(existing, (Model, ModelList)) and existing._parent is parent
+            and existing._name == name and existing._interface is value):
+        return existing
+    return None
+
+
 class ModelList:
     _interface = None
     _parent: Any = None
@@ -71,7 +87,11 @@ class ModelList:
     def __getitem__(self, index):
         if isinstance(index, str):
             index = int(index)
-        return Model(self._interface[index], parent=self, name=str(index))
+        value = self._interface[index]
+        existing = _existing_model(value, self, str(index))
+        if existing is not None:
+            return existing
+        return Model(value, parent=self, name=str(index))
 
     def __setitem__(self, index, value):
         parent = self._parent
@@ -258,6 +278,9 @@ class Model:
          # e.g. for calls to arr[index1][index2] (n times, n>=1)
         if key not in self._props.keys():
             self._set(key, value)
+        elif not isinstance(self._props[key]['type'], (dict, list)) and self._props[key]['type'] != 'enum':
+            # a plain value: set it without reading it first (a read may be a hardware query)
+            self._interface.__setattr__(key, value)
         else:
             obj = self[key]
             if isinstance(obj, Model):
@@ -279,7 +302,11 @@ class Model:
             return self
         if key not in self._props.keys():
             return self._get(key)
-        return Model(self._interface.__getattribute__(key), parent=self, name=key)
+        value = self._interface.__getattribute__(key)
+        existing = _existing_model(value, self, key)
+        if existing is not None:
+            return existing
+        return Model(value, parent=self, name=key)
 
     @property
     def _index(self):
