@@ -172,10 +172,18 @@ def web_api(
     app.openapi = get_custom_openapi(rest_app, name=data_model.name)
 
     def add_exception_handlers(_app: FastAPI):
-        @_app.exception_handler(Exception)
-        async def alerting_exception_handler(request: Request, exc: Exception):
-            await sio.emit('notify', {'data': {'exception': str(exc), 'type': exc.__class__.__name__}})
-            raise
+        # Starlette's ServerErrorMiddleware re-raises after calling a handler registered for
+        # `Exception`, and uvicorn then closes the connection right after the 500 without
+        # `Connection: close`, so the next request on a kept-alive session fails with a connection
+        # reset. Catch inside the app instead, where the response is returned normally.
+        @_app.middleware('http')
+        async def alerting_exception_middleware(request: Request, call_next):
+            try:
+                return await call_next(request)
+            except Exception as exc:
+                logger.exception(f'Unhandled exception in {request.method} {request.url.path}')
+                await sio.emit('notify', {'data': {'exception': str(exc), 'type': exc.__class__.__name__}})
+                return JSONResponse(status_code=500, content={'detail': f'{exc.__class__.__name__}: {exc}'})
 
         # errors from invalid input, e.g. an unknown enum value, are reported back to the
         # caller with their message instead of as a generic internal server error

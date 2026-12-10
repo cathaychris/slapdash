@@ -110,3 +110,7 @@ A custom GUI folder can be supplied (see arguments of `run`) that will be served
 - Reading a value is one request; reaching a nested object (`client.sub`) needs none, since its structure is part of the props fetched at connection time.
 - On the server, sub-objects are wrapped in a model once, when the dashboard starts. Getting or setting `sub.value` evaluates only that property. Before 1.1.1, each such request rebuilt the model of `sub`, evaluating every property of `sub` two to three times. With an instrument driver, where each property is a hardware query, that made a single set take dozens of queries.
 - Setting a plain value no longer reads it first; it is read once afterwards for the change notification.
+
+## Server errors (1.1.2)
+
+An unhandled exception in a property or method now returns HTTP 500 with a JSON body `{"detail": "<ExceptionType>: <message>"}` and the connection stays usable. Before 1.1.2 the exception was re-raised into uvicorn, which closed the connection right after sending a bare "Internal Server Error": a request sent at once on the same `requests.Session` could fail with a connection reset. The traceback is logged on the server.
