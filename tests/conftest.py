@@ -1,10 +1,15 @@
 import contextlib
+import os
 
 import pytest
 import socketio
 
 import slapdash
 from slapdash.testing import create_server
+
+# The metadata example imports pyplot. With an interactive backend (Tk on Windows) its objects
+# can be garbage-collected in a server thread, where Tk calls hang: use the Agg backend.
+os.environ.setdefault('MPLBACKEND', 'Agg')
 
 
 @pytest.fixture
