@@ -182,7 +182,10 @@ def web_api(
                 return await call_next(request)
             except Exception as exc:
                 logger.exception(f'Unhandled exception in {request.method} {request.url.path}')
-                await sio.emit('notify', {'data': {'exception': str(exc), 'type': exc.__class__.__name__}})
+                try:
+                    await sio.emit('notify', {'data': {'exception': str(exc), 'type': exc.__class__.__name__}})
+                except Exception:
+                    logger.exception('Could not emit the error notification')
                 return JSONResponse(status_code=500, content={'detail': f'{exc.__class__.__name__}: {exc}'})
 
         # errors from invalid input, e.g. an unknown enum value, are reported back to the

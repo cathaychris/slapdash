@@ -52,3 +52,41 @@ def test_500_detail_with_testclient():
         r = client.post('/fail', json={})
         assert r.status_code == 500
         assert r.json() == {'detail': 'RuntimeError: instrument offline'}
+
+
+class Flaky:
+    broken = False
+
+    @property
+    def value(self) -> float:
+        if Flaky.broken:
+            raise RuntimeError('instrument offline')
+        return 1.0
+
+
+@pytest.fixture
+def flaky_server():
+    app = web_api(Model(Flaky()), info={'name': 'test'})
+    Flaky.broken = True
+    config = uvicorn.Config(app, host='127.0.0.1', port=0, log_level='warning')
+    srv = uvicorn.Server(config)
+    t = threading.Thread(target=srv.run, daemon=True)
+    t.start()
+    while not srv.started:
+        time.sleep(0.01)
+    port = srv.servers[0].sockets[0].getsockname()[1]
+    yield port
+    srv.should_exit = True
+    t.join(5)
+    Flaky.broken = False
+
+
+def test_clients_raise_on_server_error(flaky_server):
+    '''A JSON 500 must raise in the clients, never come back as the value.'''
+    from slapdash.client import RemoteError, RequestClient, SimpleRequestClient
+    rc = RequestClient('127.0.0.1', port=flaky_server)
+    with pytest.raises(RemoteError, match='instrument offline'):
+        rc.get_param('value')
+    sc = SimpleRequestClient('127.0.0.1', port=flaky_server)
+    with pytest.raises(RemoteError, match='instrument offline'):
+        sc.get('value')

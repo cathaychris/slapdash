@@ -114,3 +114,5 @@ A custom GUI folder can be supplied (see arguments of `run`) that will be served
 ## Server errors (1.1.2)
 
 An unhandled exception in a property or method now returns HTTP 500 with a JSON body `{"detail": "<ExceptionType>: <message>"}` and the connection stays usable. Before 1.1.2 the exception was re-raised into uvicorn, which closed the connection right after sending a bare "Internal Server Error": a request sent at once on the same `requests.Session` could fail with a connection reset. The traceback is logged on the server.
+
+Since 1.1.3 the clients (`Client`, `SimpleClient` and their request clients) raise `RemoteError` with that detail when a read gets a 5xx answer. With 1.1.2 they returned the JSON body `{"detail": ...}` as if it were the value. Update clients to 1.1.3 or later when servers move to 1.1.2.

@@ -25,12 +25,12 @@ def raise_for_response(resp: requests.Response):
     '''Raise an informative exception for a failed request to a slapdash server.'''
     if resp.ok:
         return
-    if resp.status_code >= 500:
-        raise RemoteError("Server Error: {}".format(resp.text))
     try:
         detail = resp.json()["detail"]
     except (ValueError, KeyError, TypeError):
         detail = resp.text
+    if resp.status_code >= 500:
+        raise RemoteError("Server Error: {}".format(detail))
     if isinstance(detail, list) and detail and isinstance(detail[0], dict):
         detail = detail[0].get("msg", detail[0])
     if resp.status_code == 405:
@@ -60,6 +60,9 @@ class RequestClient(ComClient):
         req = self._session.get(
             self._url + method_name, timeout=self._timeout, params=kwargs
         )
+        if req.status_code >= 500:
+            # since 1.1.2 a server error has a JSON body: never return it as the value
+            raise_for_response(req)
         try:
             return req.json()
         except requests.exceptions.JSONDecodeError:
@@ -264,6 +267,8 @@ class SimpleRequestClient:
 
     def __call__(self, method_name: str, timeout=DEFAULT_TIMEOUT, **kwargs):
         req = self._session.get(method_name, timeout=timeout, params=kwargs)
+        if req.status_code >= 500:
+            raise_for_response(req)
         try:
             return req.json()
         except requests.exceptions.JSONDecodeError:
